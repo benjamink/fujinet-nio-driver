@@ -38,7 +38,7 @@ OBJS := \
 vpath %.c src/driver src/nio src/serial src/util
 vpath %.asm src/driver src/serial
 
-.PHONY: all sys tests clean
+.PHONY: all sys tests clean bootstrap bootstrap-test bootstrap-stage2
 
 all: sys
 
@@ -61,6 +61,29 @@ $(BUILD_DIR)/%.obj: %.asm | $(BUILD_DIR)
 
 $(TARGET): $(OBJS)
 	$(WLINK) SYSTEM dos com ORDER clname SYS_HEADER clname DATA clname CODE clname BSS clname INIT OPTION MAP=$(MAP), NODEFAULTLIBS disable 1014, statics name $@ file {$(OBJS)} library {clibs.lib}
+
+# Serial bootstrap (bootstrap/README.md): MKLOAD.BAT for COPY COM1 MKLOAD.BAT on a
+# PC with only COMMAND.COM. Its COM port and LOAD.COM's rate (msdos_bootstrap.load_baud
+# in the firmware) are baked in.
+PYTHON          ?= python3
+BOOTSTRAP_COM   ?= 1
+BOOTSTRAP_BAUD  ?= 9600
+BOOTSTRAP_BAT   := $(BUILD_DIR)/MKLOAD.BAT
+
+bootstrap: $(BOOTSTRAP_BAT)
+
+$(BOOTSTRAP_BAT): bootstrap/sendkermit.py | $(BUILD_DIR)
+	$(PYTHON) bootstrap/sendkermit.py --com $(BOOTSTRAP_COM) --baud $(BOOTSTRAP_BAUD) --write-bat $@
+
+# LOAD.COM in a Unicorn real-mode emulator against the real sender (needs unicorn).
+bootstrap-test:
+	cd bootstrap && $(PYTHON) test_emu.py
+
+# Re-assemble the receiver and embed it in sendkermit.py (needs nasm); then
+# bootstrap-test and bootstrap.
+bootstrap-stage2: | $(BUILD_DIR)
+	nasm -f bin bootstrap/stage2.asm -o $(BUILD_DIR)/stage2.bin -l $(BUILD_DIR)/stage2.lst
+	$(PYTHON) -c "import re,sys; h=open(sys.argv[1],'rb').read().hex(); p=sys.argv[2]; s=open(p).read(); open(p,'w').write(re.sub(r'STAGE2_HEX = \"[^\"]*\"', 'STAGE2_HEX = \"'+h+'\"', s))" $(BUILD_DIR)/stage2.bin bootstrap/sendkermit.py
 
 clean:
 	rm -rf $(BUILD_DIR)
