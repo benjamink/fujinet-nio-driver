@@ -22,7 +22,7 @@ cfg_init:  db   0E3h            ; INT 14h init byte: E3h = 9600 8N1
 main:   cld
         sti
         mov     sp, 0FFFEh
-        ; ---- filename from command tail, default KERMIT.EXE
+        ; ---- filename from command tail (required)
         mov     si, 81h
 .skip:  lodsb
         cmp     al, ' '
@@ -30,10 +30,11 @@ main:   cld
         cmp     al, 9
         je      .skip
         dec     si
-        mov     dx, defname
         cmp     al, ' '
-        jb      .create                 ; empty tail
-        mov     dx, si
+        jae     .named
+        mov     dx, msg_usage           ; empty tail: no file to save into
+        jmp     die
+.named: mov     dx, si
 .find:  lodsb
         cmp     al, ' '
         ja      .find
@@ -226,7 +227,7 @@ die:    mov     ah, 9
         mov     ax, 4C01h
         int     21h
 
-defname:   db   'KERMIT.EXE', 0
+msg_usage: db   'Usage: LOAD filename', 13, 10, '$'
 msg_hello: db   'Loader ready, waiting for sender (Esc aborts)', 13, 10, '$'
 msg_done:  db   13, 10, 'Transfer complete.', 13, 10, '$'
 msg_cerr:  db   'Cannot create file.', 13, 10, '$'

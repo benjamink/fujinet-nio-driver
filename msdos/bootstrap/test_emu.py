@@ -194,7 +194,20 @@ def run_case(name, faults, size=20000, block=1024, junk=37):
     return pc
 
 
+def run_no_name():
+    """A bare LOAD prints its usage and exits with 1 without creating a file."""
+    print("=== no filename ===")
+    bat, comsize = sk.build_bat(1, 9600)
+    img = sk.loadcom_image(bat)
+    pc = PC(img, Link(), args=b"")
+    th = threading.Thread(target=pc.run, daemon=True); th.start()
+    th.join(10)
+    print("\n  result: exit=%s files=%s" % (pc.exit, sorted(pc.files)))
+    assert pc.exit == 1 and not pc.files and b"Usage: LOAD filename" in pc.out
+
+
 if __name__ == "__main__":
+    run_no_name()
     run_case("clean", {}, size=20000)
     run_case("faults", {2: "drop_mid", 4: "flip", 6: "lose_ack", 8: "truncate", 10: "garbage_before"},
              size=15000)

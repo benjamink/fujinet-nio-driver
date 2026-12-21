@@ -32,10 +32,10 @@ Python 3.
    printable ASCII: no Ctrl-Z, no `% < > |`, no spaces in the payload. A
    single Ctrl-Z at the end stops COPY.
 2. `MKLOAD` runs about 20 `ECHO ...>>LOAD.COM` lines. Together they build
-   LOAD.COM (1554 bytes), a self-patching program made only of printable
+   LOAD.COM (1584 bytes), a self-patching program made only of printable
    characters. It uses only 8086 instructions (none of the 186-only 60h–6Fh
    opcodes). At start-up it XOR-patches a 40-byte decoder into place. The
-   decoder unpacks the real 650-byte receiver to offset 1000h and jumps there.
+   decoder unpacks the real 665-byte receiver to offset 1000h and jumps there.
 3. `LOAD FILENAME` switches COM1 to 9600 8N1 and receives the file in 1 KB
    blocks. Each block has a sequence number and a 16-bit checksum, and the PC
    answers ACK or NAK. Dropped or garbled blocks and lost ACKs are resent
@@ -65,7 +65,7 @@ Then follow its prompts:
 |---|---|
 | `COPY COM1 MKLOAD.BAT` (Enter) | press Enter (sends the batch file at 2400 baud, about 8 s) |
 | wait for `1 File(s) copied` | |
-| `MKLOAD` (builds LOAD.COM; `DIR LOAD.COM` should show 1554 bytes) | |
+| `MKLOAD` (builds LOAD.COM; `DIR LOAD.COM` should show 1584 bytes) | |
 | `LOAD FUJINET.SYS` | the transfer starts on its own; dots on the PC = blocks |
 
 The transfer runs at about 900 bytes/s at 9600 baud: about 1 minute for
