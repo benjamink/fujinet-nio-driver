@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """
-sendkermit.py - bootstrap a file (e.g. MS-DOS Kermit) onto a DOS PC that has
-nothing but COMMAND.COM, over a serial cable.
+sendfile.py - bootstrap any file onto a DOS PC that has nothing but
+COMMAND.COM, over a serial cable.
 
 Step 1  the PC runs   COPY COM1 MKLOAD.BAT   and this script sends a plain-text
         batch file (printable ASCII only, no Ctrl-Z inside, ends with Ctrl-Z).
 Step 2  the PC runs   MKLOAD   which ECHOes a self-patching printable program
         into LOAD.COM.
-Step 3  the PC runs   LOAD KERMIT.EXE   and this script sends the real binary
+Step 3  the PC runs   LOAD FILENAME     and this script sends the real binary
         in checksummed 1 KB blocks with ACK/NAK and automatic resends.
 
 Needs Python 3 and pyserial (pip install pyserial).
 
-    python3 sendkermit.py --port /dev/ttyUSB0 KERMIT.EXE
-    python3 sendkermit.py --write-bat MKLOAD.BAT        # just write the batch file
+    python3 sendfile.py --port /dev/ttyUSB0 FUJINET.SYS
+    python3 sendfile.py --write-bat MKLOAD.BAT        # just write the batch file
 """
 
 import argparse
@@ -191,7 +191,7 @@ def build_loadcom_lines(s2):
     return lines
 
 
-def build_bat(com=1, baud=9600, name="KERMIT.EXE"):
+def build_bat(com=1, baud=9600, name="filename"):
     lines = build_loadcom_lines(stage2_bytes(com, baud))
     out = bytearray(b"\r\nECHO OFF\r\n")
     for i, ln in enumerate(lines):
@@ -295,7 +295,7 @@ def link_test(a):
         print("Loopback: sent %d bytes, got %d back, %s" % (len(pat), len(got), "MATCH" if got == pat else "MISMATCH"))
         return
     print("Sending text for 30 s, starting now (so COM1 is never idle).")
-    print("On the 6300 type:  COPY COM1 CON   (text should scroll by; it ends with '1 File(s) copied')")
+    print("On the PC type:  COPY COM1 CON   (text should scroll by; it ends with '1 File(s) copied')")
     line = b"THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG 0123456789\r\n"
     end = time.time() + 30
     n = 0
@@ -316,7 +316,7 @@ def link_test(a):
     drain(port, 1, a.bat_baud)
     port.write(b"\x1a")
     drain(port, 1, a.bat_baud)
-    print("\nSent Ctrl-Z. The 6300 should now print '1 File(s) copied'.")
+    print("\nSent Ctrl-Z. The PC should now print '1 File(s) copied'.")
 
 
 DETECT_BAUDS = [2400, 9600, 1200, 4800, 300, 600, 19200, 150, 110]
@@ -333,7 +333,7 @@ def detect(a):
         port.rts = True
     except (OSError, serial.SerialException):
         pass
-    print("On the 6300 type:   ECHO THE QUICK BROWN FOX>COM1")
+    print("On the PC type:   ECHO THE QUICK BROWN FOX>COM1")
     print("then keep pressing F3, Enter (repeats it) every second or so until this finishes.")
     input("Press Enter here once you've typed it the first time... ")
     hits = []
@@ -357,7 +357,7 @@ def detect(a):
                                                  repr(got[:40]) if got else "(nothing)  " + modem_lines(port)))
     print()
     if hits:
-        print("The 6300's COM1 is set to: " + ", ".join(hits))
+        print("The PC's COM1 is set to: " + ", ".join(hits))
         print("Use it, e.g.:  --bat-baud 9600 --bat-frame 7E1")
     else:
         print("Nothing readable came back. Check that the PC end shows no error, and the cable.")
@@ -365,7 +365,7 @@ def detect(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("file", nargs="?", help="file to send (e.g. KERMIT.EXE)")
+    ap.add_argument("file", nargs="?", help="file to send (e.g. FUJINET.SYS)")
     ap.add_argument("--port", help="serial device, e.g. /dev/ttyUSB0 or COM3")
     ap.add_argument("--com", type=int, default=1, choices=[1, 2], help="PC side port (default 1)")
     ap.add_argument("--bat-baud", type=int, default=2400,
@@ -392,7 +392,7 @@ def main():
                     help="adapter self-test: jumper pins 2 and 3 on the host end (DB9 or DB25) first")
     a = ap.parse_args()
 
-    name = (a.file.replace("\\", "/").split("/")[-1].upper() if a.file else "KERMIT.EXE")
+    name = (a.file.replace("\\", "/").split("/")[-1].upper() if a.file else "filename")
     bat, comsize = build_bat(a.com, a.baud, name)
     if a.write_bat:
         open(a.write_bat, "wb").write(bat + b"\x1a")
@@ -423,14 +423,14 @@ def main():
             ev = threading.Event()
             threading.Thread(target=lambda: (input(), ev.set()), daemon=True).start()
             print("Sending REM filler lines non-stop to keep COM1 busy.")
-            print("1) On the 6300 type:   COPY COM1 %s   and press Enter." % BAT_NAME)
+            print("1) On the PC type:   COPY COM1 %s   and press Enter." % BAT_NAME)
             print("2) Then press Enter here to send the batch file...")
             filler = b"REM " + b"-" * 70 + b"\r\n"
             while not ev.is_set():
                 port.write(filler)                  # back to back: the line is never idle
                 time.sleep(len(filler) * 10.0 / a.bat_baud * 0.9)
         else:
-            print("1) On the 6300 type:   COPY COM1 %s   and press Enter." % BAT_NAME)
+            print("1) On the PC type:   COPY COM1 %s   and press Enter." % BAT_NAME)
             input("2) Then press Enter here to send it (%d bytes at %d baud)... " % (len(bat) + 1, a.bat_baud))
         if a.char_delay:
             eta = len(bat) * (10.0 / a.bat_baud + a.char_delay)
@@ -449,13 +449,13 @@ def main():
         # FIFO after flush(); send Ctrl-Z again (harmless once COPY has ended).
         port.write(b"\x1a")
         drain(port, 1, a.bat_baud)
-        print("   Sent. The 6300 should say '1 File(s) copied'.")
+        print("   Sent. The PC should say '1 File(s) copied'.")
         print("   If it doesn't, press Ctrl-Break there and run this script with --test.")
-        print("3) On the 6300 type:   %s   (it builds %s, which should be %d bytes)"
+        print("3) On the PC type:   %s   (it builds %s, which should be %d bytes)"
               % (BAT_NAME[:-4], COM_NAME, comsize))
         print("4) Then type:          LOAD %s" % name)
     else:
-        print("On the 6300 type:   LOAD %s" % name)
+        print("On the PC type:   LOAD %s" % name)
     port.baudrate = a.baud
     set_frame(port, "8N1")          # LOAD.COM always switches the PC to 8N1
     port.reset_input_buffer()

@@ -5,7 +5,7 @@ sender code over a fake serial link with fault injection."""
 import collections, os, random, struct, sys, threading, time
 from unicorn import *
 from unicorn.x86_const import *
-import sendkermit as sk
+import sendfile as sk
 
 SEG = 0x2000
 LIN = SEG << 4
@@ -66,7 +66,7 @@ class FakeSerial:
 
 
 class PC:
-    def __init__(self, com_image, link, args=b" KERMIT.EXE"):
+    def __init__(self, com_image, link, args=b" FUJINET.SYS"):
         self.link, self.files, self.out, self.exit = link, {}, bytearray(), None
         self.t0 = time.monotonic()
         self.stub_ops = []
@@ -167,7 +167,7 @@ class PC:
 
 def run_case(name, faults, size=20000, block=1024, junk=37):
     print("=== %s ===" % name)
-    bat, comsize = sk.build_bat(1, 9600, "KERMIT.EXE")
+    bat, comsize = sk.build_bat(1, 9600, "FUJINET.SYS")
     stream = bat + b"\x1a"
     # sanity: every byte of the serial stream is printable ASCII / CR / LF until ^Z
     assert all(0x20 <= b < 0x7F or b in (13, 10) for b in bat)
@@ -186,7 +186,7 @@ def run_case(name, faults, size=20000, block=1024, junk=37):
     t = time.time()
     sk.send_file(port, data, block, ack_timeout=6.0)
     th.join(10)
-    got = bytes(pc.files.get("KERMIT.EXE", b""))
+    got = bytes(pc.files.get("FUJINET.SYS", b""))
     bad_ops = [hex(o) for o in set(pc.stub_ops) if 0x60 <= o <= 0x6F]
     print("\n  result: exit=%s file_ok=%s (%d bytes) uart_init=%s 186+ opcodes:%s  %.1fs"
           % (pc.exit, got == data, len(got), pc.uart_init, bad_ops or "none", time.time() - t))

@@ -72,18 +72,18 @@ BOOTSTRAP_BAT   := $(BUILD_DIR)/MKLOAD.BAT
 
 bootstrap: $(BOOTSTRAP_BAT)
 
-$(BOOTSTRAP_BAT): bootstrap/sendkermit.py | $(BUILD_DIR)
-	$(PYTHON) bootstrap/sendkermit.py --com $(BOOTSTRAP_COM) --baud $(BOOTSTRAP_BAUD) --write-bat $@
+$(BOOTSTRAP_BAT): bootstrap/sendfile.py | $(BUILD_DIR)
+	$(PYTHON) bootstrap/sendfile.py --com $(BOOTSTRAP_COM) --baud $(BOOTSTRAP_BAUD) --write-bat $@
 
 # LOAD.COM in a Unicorn real-mode emulator against the real sender (needs unicorn).
 bootstrap-test:
 	cd bootstrap && $(PYTHON) test_emu.py
 
-# Re-assemble the receiver and embed it in sendkermit.py (needs nasm); then
+# Re-assemble the receiver and embed it in sendfile.py (needs nasm); then
 # bootstrap-test and bootstrap.
 bootstrap-stage2: | $(BUILD_DIR)
 	nasm -f bin bootstrap/stage2.asm -o $(BUILD_DIR)/stage2.bin -l $(BUILD_DIR)/stage2.lst
-	$(PYTHON) -c "import re,sys; h=open(sys.argv[1],'rb').read().hex(); p=sys.argv[2]; s=open(p).read(); open(p,'w').write(re.sub(r'STAGE2_HEX = \"[^\"]*\"', 'STAGE2_HEX = \"'+h+'\"', s))" $(BUILD_DIR)/stage2.bin bootstrap/sendkermit.py
+	$(PYTHON) -c "import re,sys; h=open(sys.argv[1],'rb').read().hex(); p=sys.argv[2]; s=open(p).read(); open(p,'w').write(re.sub(r'STAGE2_HEX = \"[^\"]*\"', 'STAGE2_HEX = \"'+h+'\"', s))" $(BUILD_DIR)/stage2.bin bootstrap/sendfile.py
 
 clean:
 	rm -rf $(BUILD_DIR)

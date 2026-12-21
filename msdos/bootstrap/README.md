@@ -12,20 +12,18 @@ on (`msdos.bootstrap FUJINET.SYS` on its console; see fujinet-nio's
 |---|---|---|
 | `make bootstrap` | writes `build/dos/MKLOAD.BAT` (COM1, LOAD at 9600) | Python 3 |
 | `make bootstrap-test` | runs `LOAD.COM` against the sender in the emulator | Python `unicorn` |
-| `make bootstrap-stage2` | re-assembles `stage2.asm` into `sendkermit.py` | `nasm` |
+| `make bootstrap-stage2` | re-assembles `stage2.asm` into `sendfile.py` | `nasm` |
 
 `PYTHON=...` picks the interpreter (one with `unicorn` for the test). The
 workspace's `scripts/build.sh msdos-bootstrap-files` copies `MKLOAD.BAT` and
 `FUJINET.SYS` into fujinet-nio's `distfiles/esp32-data/boot/msdos/bootstrap/`.
 
-The rest of this page is the bootstrap as it started: a Linux or Mac machine
-playing the FujiNet's part with `sendkermit.py`, first used to get Kermit onto
-an AT&T 6300.
+The rest of this page covers a Linux or Mac machine doing the FujiNet's part
+with `sendfile.py`. It was first used on an AT&T 6300.
 
 ## From a Linux or Mac host
 
-This gets any binary (MS-DOS Kermit, for example) onto a DOS PC that has only
-COMMAND.COM. All you need is a null-modem cable to a Linux or Mac machine with
+This gets any file onto a DOS PC that has only COMMAND.COM. All you need is a null-modem cable to a Linux or Mac machine with
 Python 3.
 
 ### How it works
@@ -38,18 +36,19 @@ Python 3.
    characters. It uses only 8086 instructions (none of the 186-only 60h–6Fh
    opcodes). At start-up it XOR-patches a 40-byte decoder into place. The
    decoder unpacks the real 650-byte receiver to offset 1000h and jumps there.
-3. `LOAD KERMIT.EXE` switches COM1 to 9600 8N1 and receives the file in 1 KB
+3. `LOAD FILENAME` switches COM1 to 9600 8N1 and receives the file in 1 KB
    blocks. Each block has a sequence number and a 16-bit checksum, and the PC
    answers ACK or NAK. Dropped or garbled blocks and lost ACKs are resent
-   automatically. Press Esc on the 6300 to abort.
+   automatically. Press Esc on the PC to abort. `LOAD` needs the name to save
+   the file under.
 
 ### Cable
 
 Use a null-modem cable, or a null-modem adapter on your USB-serial cable. The
 PC BIOS only receives while **DSR** is asserted, so the host's DTR must be
-wired to the 6300's DSR (a "full handshake" null modem does this). If COPY
+wired to the PC's DSR (a "full handshake" null modem does this). If COPY
 never receives anything, either the cable is missing that wire, or COM1
-isn't connected at all. A jumper from DTR to DSR on the 6300 side
+isn't connected at all. A jumper from DTR to DSR on the PC side
 (DB-25 pins 20 and 6) fixes the wiring case.
 
 ### Steps
@@ -57,45 +56,45 @@ isn't connected at all. A jumper from DTR to DSR on the 6300 side
 On the host (needs `pip install pyserial`):
 
 ```
-python3 sendkermit.py --port /dev/ttyUSB0 KERMIT.EXE
+python3 sendfile.py --port /dev/ttyUSB0 FUJINET.SYS
 ```
 
 Then follow its prompts:
 
-| On the 6300 | On the host |
+| On the PC | On the host |
 |---|---|
 | `COPY COM1 MKLOAD.BAT` (Enter) | press Enter (sends the batch file at 2400 baud, about 8 s) |
 | wait for `1 File(s) copied` | |
 | `MKLOAD` (builds LOAD.COM; `DIR LOAD.COM` should show 1554 bytes) | |
-| `LOAD KERMIT.EXE` | the transfer starts on its own; dots on the 6300 = blocks |
+| `LOAD FUJINET.SYS` | the transfer starts on its own; dots on the PC = blocks |
 
-The transfer runs at about 900 bytes/s, so a ~300 KB KERMIT.EXE takes
-roughly 6 minutes. After that, LOAD.COM can bring over any other file the
+The transfer runs at about 900 bytes/s at 9600 baud: about 1 minute for
+50 KB, about 6 minutes for 300 KB. After that, LOAD.COM can bring over any other file the
 same way:
 
 ```
-python3 sendkermit.py --port /dev/ttyUSB0 --skip-bat SOMEFILE.ZIP
-LOAD SOMEFILE.ZIP          (on the 6300)
+python3 sendfile.py --port /dev/ttyUSB0 --skip-bat SOMEFILE.EXE
+LOAD SOMEFILE.EXE          (on the PC)
 ```
 
 ### If something goes wrong
 
-* **AT&T 6300 finding (Ben's machine):** COM1 is 2400 8N1, but DOS's COM1 driver
+* **AT&T 6300:** COM1 is 2400 8N1, but DOS's COM1 driver
   can't keep up with back-to-back characters: "General failure" (overrun).
   Pace the batch file with `--char-delay`. Find the smallest value that works
   with `--test --char-delay N` + `COPY COM1 CON`, then use it for the real send.
   Idle gaps are fine on this machine, so `--preamble` isn't needed.
 
-* **COPY never says "1 File(s) copied"**: press Ctrl-Break on the 6300 (reboot
+* **COPY never says "1 File(s) copied"**: press Ctrl-Break on the PC (reboot
   if it won't stop), then narrow it down:
-  1. `python3 sendkermit.py --port /dev/ttyUSB0 --loopback` with pins 2 and 3
+  1. `python3 sendfile.py --port /dev/ttyUSB0 --loopback` with pins 2 and 3
      jumpered on the adapter's own connector proves the adapter works.
-  2. Start `python3 sendkermit.py --port /dev/ttyUSB0 --test` first (it
-     streams text for 30 s), then type `COPY COM1 CON` on the 6300. Readable text means the link is fine. Garbage means
+  2. Start `python3 sendfile.py --port /dev/ttyUSB0 --test` first (it
+     streams text for 30 s), then type `COPY COM1 CON` on the PC. Readable text means the link is fine. Garbage means
      the baud rate is wrong (try `--bat-baud 1200` / `9600`). Nothing at
-     all usually means DSR isn't reaching the 6300, i.e. the cable (see
+     all usually means DSR isn't reaching the PC, i.e. the cable (see
      *Cable* above). The DSR/CTS/DCD figures the test prints are what the
-     host sees from the 6300 side.
+     host sees from the PC side.
 
 * **COPY says "General failure" or "Read fault … Abort, Retry, Ignore"** (some DOS versions treat an
   idle port as an error): press A, then re-run the sender with `--preamble`.
@@ -105,8 +104,8 @@ LOAD SOMEFILE.ZIP          (on the 6300)
   can pick up NUL bytes while it waits, and the batch file starts with a
   throw-away line to absorb them.
 * **"General failure" as soon as data arrives**: the PC's port isn't at the
-  speed/framing you're sending. Run `python3 sendkermit.py --port /dev/ttyUSB0 --detect`,
-  type `ECHO THE QUICK BROWN FOX>COM1` on the 6300 and keep pressing F3, Enter.
+  speed/framing you're sending. Run `python3 sendfile.py --port /dev/ttyUSB0 --detect`,
+  type `ECHO THE QUICK BROWN FOX>COM1` on the PC and keep pressing F3, Enter.
   The script cycles through speeds and framings and reports which one decodes.
   Then pass it on, e.g. `--bat-baud 9600 --bat-frame 7E1`. LOAD.COM sets 8N1
   itself afterwards.
@@ -115,26 +114,20 @@ LOAD SOMEFILE.ZIP          (on the 6300)
 * **The transfer keeps resending** at 9600: use `--baud 4800` or `--baud 2400`.
   That value is baked into LOAD.COM, so re-send the batch file first.
 * **Using COM2**: add `--com 2` and type `COPY COM2 MKLOAD.BAT` instead.
-* `python3 sendkermit.py --write-bat MKLOAD.BAT` writes the batch file so you
+* `python3 sendfile.py --write-bat MKLOAD.BAT` writes the batch file so you
   can read it; `make bootstrap` writes the one for the default settings (COM1,
   9600) to `build/dos/MKLOAD.BAT`.
 
-### Getting MS-DOS Kermit
+### Archives
 
-* Official page: <https://kermitproject.org/msk.html> (also
-  <https://www.columbia.edu/kermit/mskermit.html>). 3.15 is `msk315.zip`,
-  installed over 3.14. The 3.16 beta is `msk316.zip`
-  (<https://www.kermitproject.org/msk316.html>). FreeDOS also packages 3.16a
-  as `mskermit`.
-* MS-DOS Kermit runs on DOS 2.0 and later. Unzip on the host and send just
-  `KERMIT.EXE`. You can't unzip on the 6300 yet.
-* Once it's on the 6300: `KERMIT`, then `SET PORT 1`, `SET SPEED 9600`,
-  `RECEIVE`. On Linux, send with C-Kermit
-  (`kermit -l /dev/ttyUSB0 -b 9600 -s file`) or `gkermit`.
+There is no unzip on the PC yet, so unpack archives on the host and send the
+files one at a time. A good first file is a serial file-transfer program
+such as MS-DOS Kermit (<https://kermitproject.org/msk.html>), which can then
+bring over everything else.
 
 ## Files
 
-* `sendkermit.py`: host sender. It has the receiver built in and generates the
+* `sendfile.py`: host sender. It has the receiver built in and generates the
   batch file.
 * `stage2.asm`: source of the receiver (`nasm -f bin`); `make bootstrap-stage2`
   re-assembles it and embeds it in the sender.
