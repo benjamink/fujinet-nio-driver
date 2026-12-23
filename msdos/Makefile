@@ -15,6 +15,7 @@ ASFLAGS  := -0 -mt -bt=DOS
 C_SRCS := \
 	src/driver/commands.c \
 	src/nio/nio.c \
+	src/nio/nio_clock_protocol.c \
 	src/nio/nio_disk_protocol.c \
 	src/nio/nio_protocol.c \
 	src/nio/nio_transaction.c \

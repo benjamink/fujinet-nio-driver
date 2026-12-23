@@ -1,6 +1,7 @@
 #include "commands.h"
 #include "fujinet.h"
 #include "nio.h"
+#include "nio_clock_protocol.h"
 #include "port_config.h"
 #include "portio.h"
 #include "id8250.h"
@@ -49,6 +50,12 @@ void nio_driver_config_init(void);
 void check_uart();
 uint16_t parse_config(const uint8_t far *config_sys);
 void find_drive_letter(SYSREQ far *req, uint8_t dos_major);
+void sync_dos_clock(void);
+
+#define CLOCK_WAIT_DEFAULT 10 /* seconds */
+#define CLOCK_WAIT_MAX 600
+#define TICKS_PER_SECOND 18
+#define BIOS_TICKS (*(volatile uint16_t far *) MK_FP(0x40, 0x6C))
 
 uint16_t Init_cmd(SYSREQ far *req)
 {
@@ -117,6 +124,8 @@ uint16_t Init_cmd(SYSREQ far *req)
   setf5();
   consolef("INT F5 detection installed.\n");
 
+  sync_dos_clock();
+
   return OP_COMPLETE;
 }
 
@@ -137,6 +146,86 @@ uint8_t probe_fujinet_nio()
   consolef("FujiNet NIO DiskService detected.\n");
 
   return 0;
+}
+
+/* Set the DOS date and time from the FujiNet's local time. A FujiNet that powered up with the PC
+   has no network time yet, so wait up to FUJI_CLOCK seconds for it; FUJI_CLOCK=0 leaves the clock
+   alone. */
+void sync_dos_clock(void)
+{
+  uint8_t req[NIO_CLOCK_FORMAT_REQUEST_SIZE];
+  uint8_t resp[NIO_CLOCK_RESPONSE_MAX_SIZE];
+  nio_response_t nr;
+  nio_clock_time_t now;
+  const char *option = getenv("FUJI_CLOCK");
+  uint16_t wait = option ? (uint16_t) atoi(option) : CLOCK_WAIT_DEFAULT;
+  uint16_t start, pause;
+  uint8_t waiting = 0;
+
+  if (!wait)
+    return;
+  if (wait > CLOCK_WAIT_MAX)
+    wait = CLOCK_WAIT_MAX;
+
+  req[0] = NIO_CLOCK_VERSION;
+  req[1] = NIO_CLOCK_FORMAT_SIMPLE;
+
+  for (start = BIOS_TICKS;;) {
+    /* The clock service starts a little after the disk service: any error status may pass. */
+    if (!nio_call(NIO_DEVICEID_CLOCK, NIO_CLOCK_CMD_GET_TIMEZONE, req, 1, resp, sizeof(resp), &nr))
+      break;
+    if (nio_status_ok(nr.status)) {
+      if (!nio_clock_timezone_is_set(resp, nr.payload_length)) {
+        consolef("FujiNet has no timezone set; DOS clock unchanged.\n");
+        return;
+      }
+      if (!nio_call(NIO_DEVICEID_CLOCK,
+                    NIO_CLOCK_CMD_GET_FORMAT,
+                    req,
+                    sizeof(req),
+                    resp,
+                    sizeof(resp),
+                    &nr))
+        break;
+      if (nio_status_ok(nr.status) && nio_clock_parse_time(resp, nr.payload_length, &now)) {
+        regs.h.ah = 0x2B;
+        regs.x.cx = now.year;
+        regs.h.dh = now.month;
+        regs.h.dl = now.day;
+        intdos(&regs, &regs);
+        if (regs.h.al)
+          break;
+        regs.h.ah = 0x2D;
+        regs.h.ch = now.hour;
+        regs.h.cl = now.minute;
+        regs.h.dh = now.second;
+        regs.h.dl = 0;
+        intdos(&regs, &regs);
+        if (regs.h.al)
+          break;
+        consolef("DOS clock set to %04i-%02i-%02i %02i:%02i:%02i.\n",
+                 now.year,
+                 now.month,
+                 now.day,
+                 now.hour,
+                 now.minute,
+                 now.second);
+        return;
+      }
+    }
+
+    if ((uint16_t) (BIOS_TICKS - start) >= wait * TICKS_PER_SECOND)
+      break;
+    if (!waiting) {
+      consolef("Waiting for FujiNet network time...\n");
+      waiting = 1;
+    }
+    pause = BIOS_TICKS;
+    while ((uint16_t) (BIOS_TICKS - pause) < TICKS_PER_SECOND / 2)
+      ;
+  }
+
+  consolef("No time from FujiNet; DOS clock unchanged.\n");
 }
 
 void check_uart()

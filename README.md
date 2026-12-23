@@ -209,6 +209,14 @@ Useful driver options:
 - `FUJI_IO_RETRIES=2`
 - `FUJI_NIO_RETRIES=2`
 - `FUJI_NET_TIMEOUT_MS=15000`
+- `FUJI_CLOCK=10` (see below)
+
+At boot the driver sets the DOS date and time to the FujiNet's local time. This
+needs a timezone set on the FujiNet (`clock.set timezone ...` and `clock.save`
+on its console); without one the DOS clock is left alone. If the FujiNet has no
+network time yet, the driver waits for it up to `FUJI_CLOCK` seconds.
+`FUJI_CLOCK=0` never touches the DOS clock. The time is set once per boot, so a
+daylight saving change shows after the next one.
 
 ### A PC with no way to copy the driver
 
