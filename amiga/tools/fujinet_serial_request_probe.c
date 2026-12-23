@@ -54,7 +54,7 @@ int fujinet_serial_request_probe(void)
             req.IOSer.io_Actual != 0 || GetMsg(port) != NULL) {
             ++failures;
             printf("REUSE index=%u command=%u pending=%d type=%u error=%ld\n",
-                   i, (unsigned)req.IOSer.io_Command, pending, type, error);
+                   i, (unsigned)req.IOSer.io_Command, pending, type, (long)error);
         }
     }
     CloseDevice((struct IORequest *)&req);
