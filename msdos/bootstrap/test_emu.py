@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end test: run LOAD.COM (as produced by MKLOAD.BAT) in a unicorn 8086
+"""End-to-end test: run LOAD.COM (as produced by BOOTSTRP.BAT) in a unicorn 8086
 real-mode emulator with fake DOS/BIOS/8250 UART, and drive it with the real
 sender code over a fake serial link with fault injection."""
 import collections, os, random, struct, sys, threading, time
@@ -11,6 +11,10 @@ SEG = 0x2000
 LIN = SEG << 4
 BASE = 0x3F8
 SAFE_STUB_OPS = set(range(0x50, 0x60)) | {0x43, 0x47, 0x2D, 0x35, 0x30, 0x28, 0x0D}
+
+
+# The port runs at 9600 for the transfer and is back at DOS's 2400 afterwards, for the next COPY COM1.
+RATES = [(0, 0xE3), (0, 0xA3)]
 
 
 class Link:
@@ -66,9 +70,12 @@ class FakeSerial:
 
 
 class PC:
-    def __init__(self, com_image, link, args=b" FUJINET.SYS"):
-        self.link, self.files, self.out, self.exit = link, {}, bytearray(), None
+    def __init__(self, com_image, link, args=b" FUJINET.SYS", files=None, full=(), readonly=()):
+        self.link, self.files, self.out, self.exit = link, dict(files or {}), bytearray(), None
+        self.full, self.readonly = full, readonly    # names whose writes run out of disk / opens are refused
+        self.handles = {}                            # handle -> [name, position]
         self.t0 = time.monotonic()
+        self.uart_init = []                          # (port, setting) of each INT 14h init
         self.stub_ops = []
         mu = self.mu = Uc(UC_ARCH_X86, UC_MODE_16)
         mu.mem_map(0, 0x100000)
@@ -122,6 +129,18 @@ class PC:
         b = self.mu.mem_read(LIN + off, 128)
         return bytes(b[:b.index(0)]).decode()
 
+    def done(self, ax=None, err=None):
+        """DOS's answer: AX and carry."""
+        value = err if err is not None else ax
+        if value is not None:
+            self.mu.reg_write(UC_X86_REG_AX, value)
+        self.setflag(0, err is not None)
+
+    def open(self, name):
+        handle = min(set(range(5, 20)) - set(self.handles))
+        self.handles[handle] = [name, 0]
+        self.done(handle)
+
     def intr(self, mu, intno, _):
         ah = mu.reg_read(UC_X86_REG_AH)
         if intno == 0x16:
@@ -130,22 +149,49 @@ class PC:
                 self.setflag(6, True)        # ZF=1: no key
             return
         if intno == 0x14:
-            self.uart_init = (mu.reg_read(UC_X86_REG_DX), mu.reg_read(UC_X86_REG_AL))
+            self.uart_init.append((mu.reg_read(UC_X86_REG_DX), mu.reg_read(UC_X86_REG_AL)))
             return
         if intno == 0x20:
             self.exit = 0; mu.emu_stop(); return
         if intno != 0x21:
             raise RuntimeError("unexpected INT %02x" % intno)
         dx = mu.reg_read(UC_X86_REG_DX)
+        bx, cx = mu.reg_read(UC_X86_REG_BX), mu.reg_read(UC_X86_REG_CX)
         if ah == 0x3C:
-            name = self.asciiz(dx); self.files[name] = bytearray(); self.cur = name
-            mu.reg_write(UC_X86_REG_AX, 5); self.setflag(0, False)
-        elif ah == 0x40:
-            cx = mu.reg_read(UC_X86_REG_CX)
-            self.files[self.cur] += mu.mem_read(LIN + dx, cx)
-            mu.reg_write(UC_X86_REG_AX, cx); self.setflag(0, False)
+            name = self.asciiz(dx)
+            self.files[name] = bytearray()
+            self.open(name)
+        elif ah == 0x3D:
+            name = self.asciiz(dx)
+            if name not in self.files:
+                self.done(err=2)
+            elif name in self.readonly:
+                self.done(err=5)
+            else:
+                self.open(name)
         elif ah == 0x3E:
-            self.setflag(0, False)
+            del self.handles[bx]
+            self.done()
+        elif ah == 0x3F:
+            name, pos = self.handles[bx]
+            got = bytes(self.files[name][pos:pos + cx])
+            mu.mem_write(LIN + dx, got)
+            self.handles[bx][1] += len(got)
+            self.done(len(got))
+        elif ah == 0x40:
+            name, pos = self.handles[bx]
+            f = self.files[name] = bytearray(self.files[name])
+            if cx == 0:
+                del f[pos:]
+            elif name in self.full:
+                cx //= 2
+            f[pos:pos + cx] = mu.mem_read(LIN + dx, cx)
+            self.handles[bx][1] += cx
+            self.done(cx)
+        elif ah == 0x42:
+            assert mu.reg_read(UC_X86_REG_AL) == 0
+            self.handles[bx][1] = cx << 16 | dx
+            self.done()
         elif ah == 0x09:
             b = mu.mem_read(LIN + dx, 200); s = bytes(b[:b.index(b"$")])
             self.out += s; sys.stdout.write("\n  PC> " + s.decode().strip()); sys.stdout.flush()
@@ -190,24 +236,82 @@ def run_case(name, faults, size=20000, block=1024, junk=37):
     bad_ops = [hex(o) for o in set(pc.stub_ops) if 0x60 <= o <= 0x6F]
     print("\n  result: exit=%s file_ok=%s (%d bytes) uart_init=%s 186+ opcodes:%s  %.1fs"
           % (pc.exit, got == data, len(got), pc.uart_init, bad_ops or "none", time.time() - t))
-    assert got == data and pc.exit == 0 and not bad_ops
+    assert got == data and pc.exit == 0 and not bad_ops and pc.uart_init == RATES
     return pc
 
 
-def run_no_name():
-    """A bare LOAD prints its usage and exits with 1 without creating a file."""
-    print("=== no filename ===")
-    bat, comsize = sk.build_bat(1, 9600)
-    img = sk.loadcom_image(bat)
-    pc = PC(img, Link(), args=b"")
+def run_refused(name, says, args=b" FUJINET.SYS", damage=False, reply=None):
+    """LOAD gives up with 1, says why, and leaves the copy already on the disk alone."""
+    print("=== %s ===" % name)
+    img = bytearray(sk.loadcom_image(sk.build_bat()[0]))
+    if damage:
+        img[-200] ^= 1
+    link, old = Link(), {"FUJINET.SYS": b"old"}
+    pc = PC(bytes(img), link, args=args, files=old)
     th = threading.Thread(target=pc.run, daemon=True); th.start()
+    if reply:
+        asked = b""
+        while not asked.endswith(b"\rN"):
+            with link.cv:
+                while not link.to_host:
+                    assert link.cv.wait(10)
+                asked += bytes([link.to_host.popleft()])
+        assert asked == b"?FUJINET.SYS\rN", asked
+        with link.cv:
+            link.to_pc.extend(reply)
     th.join(10)
-    print("\n  result: exit=%s files=%s" % (pc.exit, sorted(pc.files)))
-    assert pc.exit == 1 and not pc.files and b"Usage: LOAD filename" in pc.out
+    print("\n  result: exit=%s" % pc.exit)
+    assert pc.exit == 1 and pc.files == old and not pc.handles and says in pc.out
+    assert pc.uart_init == (RATES if reply else []), pc.uart_init
+
+
+LINE = b"DEVICE=FUJINET.SYS FUJI_PORT=1 FUJI_BPS=115200\r\n"
+UPDATED, SAME, CANNOT = b"CONFIG.SYS updated.", b"CONFIG.SYS is already up to date.", b"Cannot update CONFIG.SYS."
+
+
+def run_config(name, before, after, says, **kw):
+    """The LOAD command the batch file ends with, against a CONFIG.SYS."""
+    print("=== CONFIG.SYS: %s ===" % name)
+    bat, _ = sk.build_bat()
+    command = bat.split(b"\r\n")[-2]
+    assert command.startswith(b"LOAD ")
+    link = Link()
+    pc = PC(sk.loadcom_image(bat), link, args=command[4:],
+            files={} if before is None else {"\\CONFIG.SYS": before}, **kw)
+    th = threading.Thread(target=pc.run, daemon=True); th.start()
+    sk.send_file(FakeSerial(link, {}), b"driver", ack_timeout=6.0)
+    th.join(10)
+    got = bytes(pc.files["\\CONFIG.SYS"])
+    print("\n  result: exit=%s %r" % (pc.exit, got[-120:]))
+    assert pc.files["\\FUJINET.SYS"] == b"driver" and not pc.handles
+    assert got == after and says in pc.out, (got, after)
+    assert pc.exit == (1 if says == CANNOT else 0) and pc.uart_init == RATES
+    assert says != CANNOT or LINE in pc.out
+
+
+def run_configs():
+    run_config("none", None, LINE, UPDATED)
+    run_config("empty", b"", LINE, UPDATED)
+    run_config("other lines", b"FILES=20\r\n", b"FILES=20\r\n" + LINE, UPDATED)
+    run_config("last line not ended", b"FILES=20", b"FILES=20\r\n" + LINE, UPDATED)
+    run_config("ends in Ctrl-Z", b"FILES=20\r\n\x1ajunk" * 20, b"FILES=20\r\n" + LINE, UPDATED)
+    run_config("larger than one block", b"REM filler\r\n" * 2000, b"REM filler\r\n" * 2000 + LINE, UPDATED)
+    for near in (b"REM DEVICE=FUJINET.SYS\r\n", b"DEVICE=MYFUJINET.SYS\r\n", b"DEVICE=FUJINET.SYS2\r\n",
+                 b"DEVICE=ANSI.SYS\r\nSHELL=FUJINET.SYS\r\n"):
+        run_config("not the driver: %r" % near, near, near + LINE, UPDATED)
+    for there in (LINE, b"FILES=20\r\n\r\n  device = c:\\dos\\fujinet.sys fuji_port=2\r\nBUFFERS=9\r\n",
+                  b"DEVICEHIGH=\\FUJINET.SYS", b"DEVICE=ANSI.SYS\nDEVICE=FUJINET.SYS\n"):
+        run_config("already there: %r" % there, there, there, SAME)
+    run_config("read-only", b"FILES=20\r\n", b"FILES=20\r\n", CANNOT, readonly=("\\CONFIG.SYS",))
+    run_config("disk full", b"FILES=20\r\n", b"FILES=20\r\n", CANNOT, full=("\\CONFIG.SYS",))
+    run_config("too big", b"X" * 0xC000, b"X" * 0xC000, CANNOT)
 
 
 if __name__ == "__main__":
-    run_no_name()
+    run_refused("no filename", b"Usage: LOAD filename", args=b"")
+    run_refused("damaged LOAD.COM", b"LOAD.COM is damaged", damage=True)
+    run_refused("not on the FujiNet", b"no such file", reply=b"X")
+    run_configs()
     run_case("clean", {}, size=20000)
     run_case("faults", {2: "drop_mid", 4: "flip", 6: "lose_ack", 8: "truncate", 10: "garbage_before"},
              size=15000)

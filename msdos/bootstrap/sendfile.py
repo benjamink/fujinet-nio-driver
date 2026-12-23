@@ -3,17 +3,18 @@
 sendfile.py - bootstrap any file onto a DOS PC that has nothing but
 COMMAND.COM, over a serial cable.
 
-Step 1  the PC runs   COPY COM1 MKLOAD.BAT   and this script sends a plain-text
+Step 1  the PC runs   COPY COM1 BOOTSTRP.BAT   and this script sends a plain-text
         batch file (printable ASCII only, no Ctrl-Z inside, ends with Ctrl-Z).
-Step 2  the PC runs   MKLOAD   which ECHOes a self-patching printable program
-        into LOAD.COM.
-Step 3  the PC runs   LOAD FILENAME     and this script sends the real binary
-        in checksummed 1 KB blocks with ACK/NAK and automatic resends.
+Step 2  the PC runs   BOOTSTRP   which ECHOes a self-patching printable program
+        into LOAD.COM and runs it. This script sends it the real binary in
+        checksummed 1 KB blocks with ACK/NAK and automatic resends.
+Step 3  for FUJINET.SYS, LOAD.COM then adds its DEVICE line to CONFIG.SYS,
+        unless one is there.
 
 Needs Python 3 and pyserial (pip install pyserial).
 
     python3 sendfile.py --port /dev/ttyUSB0 FUJINET.SYS
-    python3 sendfile.py --write-bat MKLOAD.BAT        # just write the batch file
+    python3 sendfile.py --write-bat BOOTSTRP.BAT        # just write the batch file
 """
 
 import argparse
@@ -22,12 +23,14 @@ import time
 
 # --------------------------------------------------------------------------
 # Stage 2: the real receiver (stage2.asm, assembled with nasm, org 1000h).
-# Byte 2 = COM port number (0 = COM1), byte 3 = INT 14h init byte.
-STAGE2_HEX = "eb0200e3fcfbbcfeffbe8100ac3c2074fb3c0974f74e3c207306bac011e9970189f2ac3c2077fbc644ff0089169312b43c31c9cd217306ba1e12e97a01a38f128a16021030f6a00310b400cd148a1e021030ffd1e3b840008ec0268b1709d27506ba5712e94601891691124230c0ee83c203b003eebad711b409cd21e80701b04ee80b01b93700e8c50072f03c0275f4b91200e8b90072e4a28c1230e489c5e8ad0072d888c330e401c5e8a20072cd88c730e401c581fb001077c1891e8d12bf002009db740fe8860072b188054730e401c54bebede8770072a288c3e87000729b88c739eb7595a08c123a068b12740afec03a068b127584eb2a8b0e8d12e336b4408b1e8f12ba0020cd21721f39c8751b010e95128316971200fe068b12b22eb402cd21b04be86600e958ffb058e85e00ba3412eb77b43e8b1e8f12cd21b04be84c00ba0712b409cd21b8004ccd215352268b1e6c008b16911283c205eca801751bb401cd167408b400cd163c1b743526a16c0029d839c872dcf9eb068b169112ecf85a5bc3b90200e8c3ff73f8c352508b16911283c205eca82074fb588b169112ee5ac3b058e8e5ffba6b1252b43e8b1e8f12cd215ab409cd21b8014ccd2155736167653a204c4f41442066696c656e616d650d0a244c6f616465722072656164792c2077616974696e6720666f722073656e64657220284573632061626f727473290d0a240d0a5472616e7366657220636f6d706c6574652e0d0a2443616e6e6f74206372656174652066696c652e0d0a240d0a4469736b207772697465206572726f7220286469736b2066756c6c3f292e0d0a244e6f207375636820434f4d20706f72742e0d0a240d0a41626f727465642e205061727469616c2066696c65206b6570742e0d0a240000000000000000000000000000"
+# Bytes 2-3 = sum of the bytes from 4 on, byte 4 = COM port number (0 = COM1),
+# byte 5 = INT 14h init byte, byte 6 = the one that puts the port back on exit.
+STAGE2_HEX = "eb05000000e3a3fcfbbcfeffbe0410b9930531db30e4ac01c3e2fb3b1e02107406bad213e96a03be8100ac3c2074fb3c0974f74e3c207306ba0414e9530389368f1589369115ac3c5c74f73c3a74f33c2077f3c644ff003c0d7412ac3c2074f73c0974f33c0d74054e89369315a00510e841038a1e041030ffd1e3b840008ec0268b1709d27506bac414e9040389168d154230c0ee83c203b003eeba2d14e88d02e8c602803e861500751bb03fe8c3028b369115ac08c07408e86702e8b402ebf3b00de8ad02b04ee8a802b93700e8620272ce3c0274193c5875f0803e86150075e9b90200e84b0273b7ba5414e9a102b91200e83d0272a9a2881530e489c5e83102729d88c330e401c5e82602729288c730e401c581fb00107786891e8915bf002009db7412e80a027303e973ff88054730e401c54bebeae8f8017303e961ff88c3e8ee017303e957ff88c739eb7403e94effa088153a068715740dfec03a0687157403e93affeb3e803e86150075168b168f15b43c31c9cd21ba8b147233a38b15fe0686158b0e8915e32eb4408b1e8b15ba0020cd21721639c87512fe068715b22eb402cd21b04be8c701e91cffbaa114b058e8bc01e9d701e83c0172f0b04be8af01ba7414e86401833e9315007503e9e1001e07babf13b8023dcd21731083f8027508b43c31c9cd217303e9d300a38b1589c3b43fb900c0ba0020cd2172ec39c874e889c1bf0020e307b01af2ae75014f893e9515c6050dbe00203b369515734eac3c2076f54ebfcb13e8d900722fac3c0d74e73c0a74e33c20760c3c3d74083c5c74043c3a75e78b3e9115e8b70072de803c2077d9e89e00baff14eb523b369515730bac3c0d74b23c0a74aeebef8b3e951581ff0020740a807dff0a7404b80d0aab8b369315acaa3c0d75fab00aaae8490089f98b16951529d1b440cd21721a39c87516e84800e84c007214ba2315e87900e8e900b8004ccd21e81e00e82f00ba5315e865008b369315ac88c2b402cd213c0d75f5ba8415e9b3008b16951581ea002031c98b1e8b15b80042cd21c331c9b440cd21c331db871e8b1509db7404b43ecd21c3568a054708c07410e8100088c4ace80a0038e074ec5ef9c358f8c33c6172063c7a77022c20c3b409cd21c35352268b1e6c008b168d1583c205eca801751bb401cd167408b400cd163c1b743526a16c0029d839c872dcf9eb068b168d15ecf85a5bc3b90200e8c3ff73f8c352508b168d1583c205eca82074fb588b168d15ee5ac3b058e8e5ffbad81452e864ff5ae895ffe80500b8014ccd218b168d1509d2741583c205eca84074fba006108a16041030f6b400cd14c35c434f4e4649472e53595300444556494345004c4f41442e434f4d2069732064616d616765642e20436f7079207468652062617463682066696c6520616761696e2e0d0a2455736167653a204c4f41442066696c656e616d65205b434f4e4649472e535953206c696e655d0d0a2457616974696e6720666f72207468652046756a694e657420284573632061626f727473290d0a245468652046756a694e657420686173206e6f20737563682066696c652e0d0a240d0a5472616e7366657220636f6d706c6574652e0d0a2443616e6e6f74206372656174652066696c652e0d0a240d0a4469736b207772697465206572726f7220286469736b2066756c6c3f292e0d0a244e6f207375636820434f4d20706f72742e0d0a240d0a41626f727465642e205468652066696c65206973206e6f7420636f6d706c6574652e0d0a24434f4e4649472e53595320697320616c726561647920757020746f20646174652e0d0a24434f4e4649472e53595320757064617465642e20526573746172742074686520504320746f207573652069742e0d0a2443616e6e6f742075706461746520434f4e4649472e5359532e204164642074686973206c696e6520746f2069743a0d0a240a240000000000000000000000000000000000"
 STAGE2_ORG = 0x1000
 
-BAT_NAME = "MKLOAD.BAT"
+BAT_NAME = "BOOTSTRP.BAT"
 COM_NAME = "LOAD.COM"
+DRIVER = "FUJINET.SYS"
 
 # Characters that are safe inside an unquoted ECHO line in a DOS batch file.
 BANNED = set(b' "%<>|,;=/')
@@ -42,10 +45,12 @@ def ok(bs):
     return all(b in ALLOWED_SET for b in bs)
 
 
-def stage2_bytes(com, baud):
+def stage2_bytes(com, baud, bat_baud):
     s2 = bytearray(bytes.fromhex(STAGE2_HEX))
-    s2[2] = com - 1
-    s2[3] = (BAUD_CODES[baud] << 5) | 0x03      # N, 1 stop, 8 data bits
+    s2[4] = com - 1
+    s2[5] = (BAUD_CODES[baud] << 5) | 0x03      # N, 1 stop, 8 data bits
+    s2[6] = (BAUD_CODES[bat_baud] << 5) | 0x03
+    s2[2:4] = struct.pack("<H", sum(s2[4:]) & 0xFFFF)
     return bytes(s2)
 
 
@@ -191,13 +196,21 @@ def build_loadcom_lines(s2):
     return lines
 
 
-def build_bat(com=1, baud=9600, name="filename"):
-    lines = build_loadcom_lines(stage2_bytes(com, baud))
-    out = bytearray(b"\r\nECHO OFF\r\n")
+def load_command(com=1, name=DRIVER, bps=115200):
+    """The LOAD command the batch file ends with. The driver goes to the root of
+    the current drive, where CONFIG.SYS is, and gets a line in it."""
+    if name != DRIVER:
+        return "LOAD " + name
+    return "LOAD \\%s DEVICE=%s FUJI_PORT=%d FUJI_BPS=%d" % (name, name, com, bps)
+
+
+def build_bat(com=1, baud=9600, name=DRIVER, bps=115200, bat_baud=2400):
+    lines = build_loadcom_lines(stage2_bytes(com, baud, bat_baud))
+    out = bytearray(b"\r\nECHO OFF\r\nECHO Building " + COM_NAME.encode() + b"...\r\n")
     for i, ln in enumerate(lines):
         out += b"ECHO " + ln + (b">" if i == 0 else b">>") + COM_NAME.encode() + b"\r\n"
     size = sum(len(l) + 2 for l in lines)
-    out += b"ECHO " + COM_NAME.encode() + b" should be " + str(size).encode() + b" bytes. Next type: LOAD " + name.encode() + b"\r\n"
+    out += load_command(com, name, bps).encode() + b"\r\n"
     return bytes(out), size
 
 
@@ -219,12 +232,24 @@ def frame(seq, data):
     return b"\x02" + hdr + data + struct.pack("<H", s)
 
 
+def read_reply(port):
+    """One byte from the loader. The '?NAME' CR it puts before an 'N' until the
+    first block is in is skipped: this script has one file to send."""
+    c = port.read(1)
+    if c != b"?":
+        return c
+    for _ in range(13):
+        if port.read(1) in (b"", b"\r"):
+            break
+    return b""
+
+
 def send_file(port, data, block=1024, log=print, ack_timeout=10.0):
     """port: pyserial-like object (write, read(1) honouring port.timeout)."""
-    log("Waiting for the loader on the PC (type LOAD <name> there; Ctrl-C to quit)...")
+    log("Waiting for the loader on the PC (Ctrl-C to quit)...")
     port.timeout = 1.0
     while True:
-        c = port.read(1)
+        c = read_reply(port)
         if c in (b"N", b"K"):
             break
         if c == b"X":
@@ -240,7 +265,7 @@ def send_file(port, data, block=1024, log=print, ack_timeout=10.0):
         deadline = time.time() + ack_timeout
         reply = None
         while time.time() < deadline:
-            c = port.read(1)
+            c = read_reply(port)
             if c in (b"K", b"N", b"X"):
                 reply = c
                 break
@@ -368,15 +393,18 @@ def main():
     ap.add_argument("file", nargs="?", help="file to send (e.g. FUJINET.SYS)")
     ap.add_argument("--port", help="serial device, e.g. /dev/ttyUSB0 or COM3")
     ap.add_argument("--com", type=int, default=1, choices=[1, 2], help="PC side port (default 1)")
-    ap.add_argument("--bat-baud", type=int, default=2400,
-                    help="speed for the batch file; DOS sets COM ports to 2400 at boot (default 2400)")
+    ap.add_argument("--bat-baud", type=int, default=2400, choices=sorted(BAUD_CODES),
+                    help="speed for the batch file, which LOAD.COM leaves the port at; "
+                         "DOS sets COM ports to 2400 at boot (default 2400)")
     ap.add_argument("--bat-frame", default="8N1",
                     help="data bits/parity/stop bits for the batch file and --test, e.g. 7E1 (default 8N1)")
     ap.add_argument("--baud", type=int, default=9600, choices=sorted(BAUD_CODES),
                     help="speed the loader switches to for the binary (default 9600)")
+    ap.add_argument("--bps", type=int, default=115200,
+                    help="FUJI_BPS in the CONFIG.SYS line for %s (default 115200)" % DRIVER)
     ap.add_argument("--block", type=int, default=1024, help="block size, max 4096 (default 1024)")
     ap.add_argument("--preamble", action="store_true",
-                    help="stream REM filler lines until you press Enter, so COPY never sees an idle line "
+                    help="stream filler lines of ':' until you press Enter, so COPY never sees an idle line "
                          "(use if COPY COM1 fails with a read fault / Abort, Retry, Ignore)")
     ap.add_argument("--skip-bat", action="store_true", help="LOAD.COM is already on the PC; just send the file")
     ap.add_argument("--write-bat", metavar="PATH", help="write the batch file to PATH and exit")
@@ -392,8 +420,8 @@ def main():
                     help="adapter self-test: jumper pins 2 and 3 on the host end (DB9 or DB25) first")
     a = ap.parse_args()
 
-    name = (a.file.replace("\\", "/").split("/")[-1].upper() if a.file else "filename")
-    bat, comsize = build_bat(a.com, a.baud, name)
+    name = (a.file.replace("\\", "/").split("/")[-1].upper() if a.file else DRIVER)
+    bat, comsize = build_bat(a.com, a.baud, name, a.bps, a.bat_baud)
     if a.write_bat:
         open(a.write_bat, "wb").write(bat + b"\x1a")
         print("Wrote %s (%d bytes). %s will be %d bytes." % (a.write_bat, len(bat) + 1, COM_NAME, comsize))
@@ -422,10 +450,10 @@ def main():
             import threading
             ev = threading.Event()
             threading.Thread(target=lambda: (input(), ev.set()), daemon=True).start()
-            print("Sending REM filler lines non-stop to keep COM1 busy.")
+            print("Sending filler lines non-stop to keep COM1 busy.")
             print("1) On the PC type:   COPY COM1 %s   and press Enter." % BAT_NAME)
             print("2) Then press Enter here to send the batch file...")
-            filler = b"REM " + b"-" * 70 + b"\r\n"
+            filler = b":" * 74 + b"\r\n"            # labels, wherever COPY joins in
             while not ev.is_set():
                 port.write(filler)                  # back to back: the line is never idle
                 time.sleep(len(filler) * 10.0 / a.bat_baud * 0.9)
@@ -451,9 +479,8 @@ def main():
         drain(port, 1, a.bat_baud)
         print("   Sent. The PC should say '1 File(s) copied'.")
         print("   If it doesn't, press Ctrl-Break there and run this script with --test.")
-        print("3) On the PC type:   %s   (it builds %s, which should be %d bytes)"
+        print("3) On the PC type:   %s   (it builds %s, %d bytes, and runs it)"
               % (BAT_NAME[:-4], COM_NAME, comsize))
-        print("4) Then type:          LOAD %s" % name)
     else:
         print("On the PC type:   LOAD %s" % name)
     port.baudrate = a.baud

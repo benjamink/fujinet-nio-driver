@@ -62,18 +62,19 @@ $(BUILD_DIR)/%.obj: %.asm | $(BUILD_DIR)
 $(TARGET): $(OBJS)
 	$(WLINK) SYSTEM dos com ORDER clname SYS_HEADER clname DATA clname CODE clname BSS clname INIT OPTION MAP=$(MAP), NODEFAULTLIBS disable 1014, statics name $@ file {$(OBJS)} library {clibs.lib}
 
-# Serial bootstrap (bootstrap/README.md): MKLOAD.BAT for COPY COM1 MKLOAD.BAT on a
-# PC with only COMMAND.COM. Its COM port and LOAD.COM's rate (msdos_bootstrap.load_baud
-# in the firmware) are baked in.
+# Serial bootstrap (bootstrap/README.md): BOOTSTRP.BAT for COPY COM1 BOOTSTRP.BAT on a
+# PC with only COMMAND.COM. Its COM port, LOAD.COM's rate (msdos_bootstrap.load_baud
+# in the firmware) and the driver's FUJI_BPS in CONFIG.SYS are baked in.
 PYTHON          ?= python3
 BOOTSTRAP_COM   ?= 1
 BOOTSTRAP_BAUD  ?= 9600
-BOOTSTRAP_BAT   := $(BUILD_DIR)/MKLOAD.BAT
+BOOTSTRAP_BPS   ?= 115200
+BOOTSTRAP_BAT   := $(BUILD_DIR)/BOOTSTRP.BAT
 
 bootstrap: $(BOOTSTRAP_BAT)
 
 $(BOOTSTRAP_BAT): bootstrap/sendfile.py | $(BUILD_DIR)
-	$(PYTHON) bootstrap/sendfile.py --com $(BOOTSTRAP_COM) --baud $(BOOTSTRAP_BAUD) --write-bat $@
+	$(PYTHON) bootstrap/sendfile.py --com $(BOOTSTRAP_COM) --baud $(BOOTSTRAP_BAUD) --bps $(BOOTSTRAP_BPS) --write-bat $@
 
 # LOAD.COM in a Unicorn real-mode emulator against the real sender (needs unicorn).
 bootstrap-test:

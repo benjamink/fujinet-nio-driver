@@ -11,7 +11,7 @@ msdos:
 sys:
 	$(MAKE) -C msdos sys
 
-# MKLOAD.BAT for the MS-DOS serial bootstrap (msdos/bootstrap/README.md).
+# BOOTSTRP.BAT for the MS-DOS serial bootstrap (msdos/bootstrap/README.md).
 msdos-bootstrap:
 	$(MAKE) -C msdos bootstrap
 

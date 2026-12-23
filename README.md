@@ -17,7 +17,7 @@ msdos/
   include/            DOS-facing public headers
   src/                MS-DOS driver and NIO protocol implementation
   tests/              host-side protocol tests
-  bootstrap/          serial bootstrap: LOAD.COM and the MKLOAD.BAT generator
+  bootstrap/          serial bootstrap: LOAD.COM and the BOOTSTRP.BAT generator
 common/               reserved for future shared driver-side interfaces
 amiga/                Amiga Exec device, MountList, tools, and tests
 ```
@@ -215,5 +215,6 @@ Useful driver options:
 A PC that has only `COMMAND.COM` (no floppy with the driver, no `DEBUG`, no
 BASIC) can get `FUJINET.SYS` over the serial line instead, from the FujiNet
 itself (`msdos.bootstrap FUJINET.SYS` on its console) or from a Linux or Mac
-host. `make msdos-bootstrap` writes `build/dos/MKLOAD.BAT` for it; see
+host. The bootstrap adds the `CONFIG.SYS` line too. `make msdos-bootstrap`
+writes `build/dos/BOOTSTRP.BAT` for it; see
 [`msdos/bootstrap/README.md`](msdos/bootstrap/README.md).
