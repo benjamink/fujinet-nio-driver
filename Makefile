@@ -1,4 +1,4 @@
-.PHONY: all msdos sys tests amiga amiga-tests clean
+.PHONY: all msdos sys tests amiga amiga-tests clean msdos-bootstrap
 
 AMIGA_PROFILES := wb13 wb31 wb32
 AMIGA_PROFILE ?=
@@ -10,6 +10,10 @@ msdos:
 
 sys:
 	$(MAKE) -C msdos sys
+
+# MKLOAD.BAT for the MS-DOS serial bootstrap (msdos/bootstrap/README.md).
+msdos-bootstrap:
+	$(MAKE) -C msdos bootstrap
 
 tests:
 	$(MAKE) -C msdos/tests test
