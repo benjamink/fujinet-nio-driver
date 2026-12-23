@@ -5,17 +5,17 @@ Gets `FUJINET.SYS` (or any other file) onto a DOS PC that has only
 
 The FujiNet serves it itself over the RS-232 line it normally speaks FujiBus
 on (`msdos.bootstrap FUJINET.SYS` on its console; see fujinet-nio's
-`docs/msdos_bootstrap.md`). The firmware reads `MKLOAD.BAT` and the files from
+`docs/msdos_bootstrap.md`). The firmware reads `BOOTSTRP.BAT` and the files from
 `flash:/boot/msdos/bootstrap`. From `msdos/`:
 
 | Target | Does | Needs |
 |---|---|---|
-| `make bootstrap` | writes `build/dos/MKLOAD.BAT` (COM1, LOAD at 9600) | Python 3 |
+| `make bootstrap` | writes `build/dos/BOOTSTRP.BAT` (COM1, LOAD at 9600, `FUJI_BPS=115200`) | Python 3 |
 | `make bootstrap-test` | runs `LOAD.COM` against the sender in the emulator | Python `unicorn` |
 | `make bootstrap-stage2` | re-assembles `stage2.asm` into `sendfile.py` | `nasm` |
 
 `PYTHON=...` picks the interpreter (one with `unicorn` for the test). The
-workspace's `scripts/build.sh msdos-bootstrap-files` copies `MKLOAD.BAT` and
+workspace's `scripts/build.sh msdos-bootstrap-files` copies `BOOTSTRP.BAT` and
 `FUJINET.SYS` into fujinet-nio's `distfiles/esp32-data/boot/msdos/bootstrap/`.
 
 The rest of this page covers a Linux or Mac machine doing the FujiNet's part
@@ -28,19 +28,26 @@ Python 3.
 
 ### How it works
 
-1. `COPY COM1 MKLOAD.BAT` receives a plain-text batch file. Every byte is
+1. `COPY COM1 BOOTSTRP.BAT` receives a plain-text batch file. Every byte is
    printable ASCII: no Ctrl-Z, no `% < > |`, no spaces in the payload. A
    single Ctrl-Z at the end stops COPY.
-2. `MKLOAD` runs about 20 `ECHO ...>>LOAD.COM` lines. Together they build
-   LOAD.COM (1584 bytes), a self-patching program made only of printable
+2. `BOOTSTRP` runs `ECHO ...>>LOAD.COM` lines. Together they build
+   LOAD.COM, a self-patching program made only of printable
    characters. It uses only 8086 instructions (none of the 186-only 60h–6Fh
    opcodes). At start-up it XOR-patches a 40-byte decoder into place. The
-   decoder unpacks the real 665-byte receiver to offset 1000h and jumps there.
-3. `LOAD FILENAME` switches COM1 to 9600 8N1 and receives the file in 1 KB
-   blocks. Each block has a sequence number and a 16-bit checksum, and the PC
-   answers ACK or NAK. Dropped or garbled blocks and lost ACKs are resent
-   automatically. Press Esc on the PC to abort. `LOAD` needs the name to save
-   the file under.
+   decoder unpacks the real receiver to offset 1000h and jumps there. The
+   receiver first checks its own checksum, since nothing checked the batch
+   file on its way.
+3. The batch file then runs `LOAD`, which switches COM1 to 9600 8N1, asks for
+   the file by name and receives it in 1 KB blocks. Each block has a sequence
+   number and a 16-bit checksum, and the PC answers ACK or NAK. Dropped or
+   garbled blocks and lost ACKs are resent automatically. Press Esc on the PC
+   to abort. The file is created when the first block arrives.
+4. For `FUJINET.SYS` the command is
+   `LOAD \FUJINET.SYS DEVICE=FUJINET.SYS FUJI_PORT=1 FUJI_BPS=115200`. Once the
+   file is in, `LOAD` adds the line after the name to `\CONFIG.SYS`, creating
+   it if needed, unless a `DEVICE` line there already loads `FUJINET.SYS`. Run
+   it on the drive the PC boots from.
 
 ### Cable
 
@@ -63,10 +70,10 @@ Then follow its prompts:
 
 | On the PC | On the host |
 |---|---|
-| `COPY COM1 MKLOAD.BAT` (Enter) | press Enter (sends the batch file at 2400 baud, about 8 s) |
+| `COPY COM1 BOOTSTRP.BAT` (Enter) | press Enter (sends the batch file at 2400 baud, about 15 s) |
 | wait for `1 File(s) copied` | |
-| `MKLOAD` (builds LOAD.COM; `DIR LOAD.COM` should show 1584 bytes) | |
-| `LOAD FUJINET.SYS` | the transfer starts on its own; dots on the PC = blocks |
+| `BOOTSTRP` (builds LOAD.COM and runs it) | the transfer starts on its own; dots on the PC = blocks |
+| `CONFIG.SYS updated.`: reboot | |
 
 The transfer runs at about 900 bytes/s at 9600 baud: about 1 minute for
 50 KB, about 6 minutes for 300 KB. After that, LOAD.COM can bring over any other file the
@@ -98,9 +105,15 @@ LOAD SOMEFILE.EXE          (on the PC)
 
 * **COPY says "General failure" or "Read fault … Abort, Retry, Ignore"** (some DOS versions treat an
   idle port as an error): press A, then re-run the sender with `--preamble`.
-  The sender then streams blank lines first, so start it **before** typing
-  COPY. Blank lines in a batch file are harmless.
-* **Junk or "Bad command" on the first line when MKLOAD runs** is normal. COPY
+  The sender then streams lines of `:` first, so start it **before** typing
+  COPY. A batch file skips them as labels.
+* **COPY never ends the second time**: COM1 is no longer at the speed DOS set
+  at boot. `LOAD` puts it back when it exits, but `FUJINET.SYS` (115200) and
+  other serial programs do not. Reboot, without `FUJINET.SYS` if it is loaded,
+  or use `MODE COM1:2400,N,8,1` if the PC has `MODE`.
+* **"LOAD.COM is damaged"**: characters were lost on the way. Send the batch
+  file again, with `--char-delay` (firmware: a larger `char_delay_ms`).
+* **Junk or "Bad command" on the first line when BOOTSTRP runs** is normal. COPY
   can pick up NUL bytes while it waits, and the batch file starts with a
   throw-away line to absorb them.
 * **"General failure" as soon as data arrives**: the PC's port isn't at the
@@ -113,10 +126,10 @@ LOAD SOMEFILE.EXE          (on the PC)
   2400 8N1 at boot. If yours differs, try `--bat-baud 1200` or `--bat-baud 9600`.
 * **The transfer keeps resending** at 9600: use `--baud 4800` or `--baud 2400`.
   That value is baked into LOAD.COM, so re-send the batch file first.
-* **Using COM2**: add `--com 2` and type `COPY COM2 MKLOAD.BAT` instead.
-* `python3 sendfile.py --write-bat MKLOAD.BAT` writes the batch file so you
+* **Using COM2**: add `--com 2` and type `COPY COM2 BOOTSTRP.BAT` instead.
+* `python3 sendfile.py --write-bat BOOTSTRP.BAT` writes the batch file so you
   can read it; `make bootstrap` writes the one for the default settings (COM1,
-  9600) to `build/dos/MKLOAD.BAT`.
+  9600) to `build/dos/BOOTSTRP.BAT`.
 
 ### Archives
 
