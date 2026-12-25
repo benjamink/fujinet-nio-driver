@@ -56,6 +56,9 @@ $(BUILD_DIR)/init.obj: src/driver/init.c | $(BUILD_DIR)
 $(BUILD_DIR)/%.obj: %.c | $(BUILD_DIR)
 	$(WCC) $(CFLAGS) -fo=$@ $<
 
+# portio.asm includes the other serial routines
+$(BUILD_DIR)/portio.obj: $(wildcard src/serial/*.asm)
+
 $(BUILD_DIR)/%.obj: %.asm | $(BUILD_DIR)
 	$(WASM) $(ASFLAGS) -fo=$@ $<
 

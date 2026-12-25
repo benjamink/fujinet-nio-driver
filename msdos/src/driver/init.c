@@ -48,15 +48,17 @@ uint8_t probe_fujinet_nio();
 void nio_driver_config_init(void);
 void check_uart();
 uint16_t parse_config(const uint8_t far *config_sys);
-void find_drive_letter(uint8_t num_units);
+void find_drive_letter(SYSREQ far *req, uint8_t dos_major);
 
 uint16_t Init_cmd(SYSREQ far *req)
 {
   uint8_t err;
+  uint8_t dos_major;
   uint16_t unused;
 
   regs.h.ah = 0x30;
   intdos(&regs, &regs);
+  dos_major = regs.h.al;
   consolef("\nFujiNet driver " VERSION " " CC_VERSION_NAME " %i.%i"
            " on MS-DOS %i.%i\n",
            CC_VERSION_MAJOR,
@@ -110,7 +112,7 @@ uint16_t Init_cmd(SYSREQ far *req)
     req->bpb.table = MK_FP(getCS(), fn_bpb_pointers);
   }
 
-  find_drive_letter(req->init.num_units);
+  find_drive_letter(req, dos_major);
 
   setf5();
   consolef("INT F5 detection installed.\n");
@@ -258,20 +260,33 @@ done:
   return buf - (char *) &config_env;
 }
 
-void find_drive_letter(uint8_t num_units)
+void find_drive_letter(SYSREQ far *req, uint8_t dos_major)
 {
-  uint8_t far *lol;
-  char first;
+  uint8_t num_units = req->init.num_units;
+  uint8_t first_unit;
 
-  _asm {
-    mov ah, 52h
+  if (dos_major >= 3) {
+    // DOS 3.0+ passes the first assigned drive number in the init request
+    first_unit = req->init.drive_num;
+  } else {
+    uint8_t far *lol;
+
+    // DOS 2.x has no drive number in the request. The List of Lists holds
+    // the count of drives installed so far at offset 10h in that layout
+    _asm {
+      mov ah, 52h
       int 21h
       mov word ptr lol, bx
       mov word ptr lol+2, es
+    }
+    first_unit = lol[0x10];
   }
 
-  // Undocumented but reliable field:
-  // The number of current block devices in the List of Lists at 0x20
-  first = lol[0x20] + 'A';
-  consolef("FujiNet NIO active units exposed as drives %c:-%c:\n", first, first + num_units - 1);
+  if (first_unit + num_units > 26) {
+    consolef("FujiNet NIO active units: %i\n", num_units);
+  } else {
+    consolef("FujiNet NIO active units exposed as drives %c:-%c:\n",
+             'A' + first_unit,
+             'A' + first_unit + num_units - 1);
+  }
 }

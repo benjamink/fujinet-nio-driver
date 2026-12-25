@@ -1,13 +1,13 @@
 	PUBLIC	_port_getbuf_slip_dual
 
 ;-----------------------------------------------------------------------------
-; Macro to wait for a character with timeout
+; Macro to wait for a character with timeout (tmo: the limit, in ticks)
 ; On entry: SI = start tick count.
 ;           ES = BIOS_DATA_SEG
 ; On exit: AL = character received, or jumps to timeout_label if timeout
 ; Destroys: AH, DX
 ;-----------------------------------------------------------------------------
-SLIPD_WAIT_CHAR MACRO timeout_label
+SLIPD_WAIT_CHAR MACRO timeout_label, tmo
 	LOCAL wait_loop, skip_timeout, no_lsr_error, got_char
 
 	mov	dx, SLIPD_LOCAL_UART_BASE
@@ -35,7 +35,7 @@ no_lsr_error:
 	sti
 	mov	ax, es:[BIOS_TICK_OFFSET]
 	sub	ax, si
-	cmp	ax, SLIPD_PARAM_TIMEOUT
+	cmp	ax, tmo
 	jb	wait_loop
 
 	; Timeout occurred
@@ -61,7 +61,9 @@ ENDM
 ; Parameters:
 ;   hdr_buf (near pointer), hdr_len (word),
 ;   data_buf (far pointer - segment:offset), data_len (word),
-;   timeout (word in ms)
+;   timeout (word in ms): the wait for the frame to start (its first
+;     byte that is not SLIP_END). Later bytes get SLIPD_GAP_TICKS: a reply
+;     is sent back to back, so a longer gap means bytes were lost.
 ; Returns: Total number of decoded bytes (header + data)
 ;
 ; Register usage:
@@ -101,6 +103,9 @@ SLIPD_PARAM_DATA_SEG	EQU	[bp+10]
 SLIPD_PARAM_DATA_LEN	EQU	[bp+12]
 SLIPD_PARAM_TIMEOUT	EQU	[bp+14]
 SLIPD_LOCAL_UART_BASE	EQU	[bp-16]
+
+; Longest wait between two bytes of a reply: 4 BIOS ticks, 165 to 220 ms
+SLIPD_GAP_TICKS		EQU	4
 
 _port_getbuf_slip_dual PROC NEAR
 	push	bp			; [bp+0]
@@ -146,19 +151,34 @@ _port_getbuf_slip_dual PROC NEAR
 	mov	ax, BIOS_DATA_SEG
 	mov	es, ax
 
-	; Phase 1: Sync to frame - discard until SLIP_END
+	; Phase 1: Sync to frame - discard until SLIP_END. Only the first byte
+	; gets the long wait; once something has arrived the rest follows at once
+	mov	si, es:[BIOS_TICK_OFFSET]
+	SLIPD_WAIT_CHAR slipd_done, SLIPD_PARAM_TIMEOUT
+	cmp	al, SLIP_END
+	je	slipd_skip_end_first
 slipd_sync:
 	mov	si, es:[BIOS_TICK_OFFSET]
-	SLIPD_WAIT_CHAR slipd_done
+	SLIPD_WAIT_CHAR slipd_done, SLIPD_GAP_TICKS
 	cmp	al, SLIP_END
 	jne	slipd_sync
 
 	; Phase 2: Skip additional SLIP_END bytes
 slipd_skip_end:
 	mov	si, es:[BIOS_TICK_OFFSET]
-	SLIPD_WAIT_CHAR slipd_done
+	SLIPD_WAIT_CHAR slipd_done, SLIPD_GAP_TICKS
 	cmp	al, SLIP_END
 	je	slipd_skip_end
+	jmp	slipd_decode_loop
+
+	; The first byte was an END, which may be the previous reply's closing
+	; END: a reply that fills the buffers returns before reading it. This
+	; reply has not started yet, so keep the long wait until it does.
+slipd_skip_end_first:
+	mov	si, es:[BIOS_TICK_OFFSET]
+	SLIPD_WAIT_CHAR slipd_done, SLIPD_PARAM_TIMEOUT
+	cmp	al, SLIP_END
+	je	slipd_skip_end_first
 
 	; Phase 3: Decode - AL has first data byte
 slipd_decode_loop:
@@ -196,13 +216,13 @@ slipd_switch_to_data:
 slipd_read_next:
 	; Read next byte
 	mov	si, es:[BIOS_TICK_OFFSET]
-	SLIPD_WAIT_CHAR slipd_done
+	SLIPD_WAIT_CHAR slipd_done, SLIPD_GAP_TICKS
 	jmp	slipd_decode_loop
 
 slipd_handle_escape:
 	; Read escaped byte
 	mov	si, es:[BIOS_TICK_OFFSET]
-	SLIPD_WAIT_CHAR slipd_done
+	SLIPD_WAIT_CHAR slipd_done, SLIPD_GAP_TICKS
 
 	; Decode escape sequence
 	cmp	al, SLIP_ESC_END
