@@ -375,6 +375,15 @@ static uint16_t handle_ioctl_buffer(SYSREQ far *req)
   }
 }
 
+/* The 32-bit sector counts only when the 16-bit one is FFFFh. FreeDOS always sends the
+ * long request, and leaves the 32-bit field unset for a sector that fits 16 bits. */
+static uint32_t request_sector(SYSREQ far *req)
+{
+  if (req->length > 22 && req->io.start_sector == 0xFFFF)
+    return req->io.start_sector_32;
+  return req->io.start_sector;
+}
+
 uint16_t Media_check_cmd(SYSREQ far *req)
 {
   nio_disk_info_t info;
@@ -496,10 +505,7 @@ uint16_t Input_cmd(SYSREQ far *req)
            req->io.start_sector, (uint32_t) req->io.start_sector_32);
 #endif
 
-  if (req->length > 22)
-    sector = req->io.start_sector_32;
-  else
-    sector = req->io.start_sector;
+  sector = request_sector(req);
 
   if (fn_bpb_table[req->unit].num_sectors)
     sector_max = fn_bpb_table[req->unit].num_sectors;
@@ -644,10 +650,7 @@ uint16_t Output_cmd(SYSREQ far *req)
   if (info.flags & NIO_DISK_INFO_READONLY)
     return ERROR_BIT | WRITE_PROTECT;
 
-  if (req->length > 22)
-    sector = req->io.start_sector_32;
-  else
-    sector = req->io.start_sector;
+  sector = request_sector(req);
 
   if (fn_bpb_table[req->unit].num_sectors)
     sector_max = fn_bpb_table[req->unit].num_sectors;
