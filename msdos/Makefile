@@ -59,6 +59,8 @@ $(BUILD_DIR)/%.obj: %.c | $(BUILD_DIR)
 $(BUILD_DIR)/%.obj: %.asm | $(BUILD_DIR)
 	$(WASM) $(ASFLAGS) -fo=$@ $<
 
+$(BUILD_DIR)/commands.obj: src/driver/request_sector.h
+
 $(TARGET): $(OBJS)
 	$(WLINK) SYSTEM dos com ORDER clname SYS_HEADER clname DATA clname CODE clname BSS clname INIT OPTION MAP=$(MAP), NODEFAULTLIBS disable 1014, statics name $@ file {$(OBJS)} library {clibs.lib}
 
