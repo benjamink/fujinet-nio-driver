@@ -67,7 +67,9 @@ export PATH=$PATH:$WATCOM/binl64:$WATCOM/binl
 make
 ```
 
-The generated driver is `build/dos/fujinet.sys`.
+The generated driver is `build/dos/fujinet.sys`. `make -C msdos driver-test` runs
+it in an emulator against a fake FujiNet (`pip install unicorn`; `PYTHON=...`
+picks the interpreter).
 
 ## Amiga build
 
@@ -209,6 +211,9 @@ Useful driver options:
 - `FUJI_IO_RETRIES=2`
 - `FUJI_NIO_RETRIES=2`
 - `FUJI_NET_TIMEOUT_MS=15000`
+
+With DOS `VERIFY ON`, or `COPY /V`, the driver reads every sector back from the
+FujiNet and compares it, so writes take about twice as long.
 
 ### A PC with no way to copy the driver
 

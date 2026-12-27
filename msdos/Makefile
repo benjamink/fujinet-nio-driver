@@ -38,7 +38,7 @@ OBJS := \
 vpath %.c src/driver src/nio src/serial src/util
 vpath %.asm src/driver src/serial
 
-.PHONY: all sys tests clean bootstrap bootstrap-test bootstrap-stage2
+.PHONY: all sys tests driver-test clean bootstrap bootstrap-test bootstrap-stage2
 
 all: sys
 
@@ -46,6 +46,10 @@ sys: $(TARGET)
 
 tests:
 	$(MAKE) -C tests test
+
+# The built FUJINET.SYS in a Unicorn real-mode emulator against a fake FujiNet (needs unicorn).
+driver-test: $(TARGET)
+	$(PYTHON) tests/test_driver_emu.py $(TARGET)
 
 $(BUILD_DIR):
 	mkdir -p $@
@@ -63,6 +67,7 @@ $(BUILD_DIR)/%.obj: %.asm | $(BUILD_DIR)
 	$(WASM) $(ASFLAGS) -fo=$@ $<
 
 $(BUILD_DIR)/commands.obj: src/driver/request_sector.h
+$(BUILD_DIR)/dispatch.obj $(BUILD_DIR)/intf5.obj: src/driver/busy.h
 
 $(TARGET): $(OBJS)
 	$(WLINK) SYSTEM dos com ORDER clname SYS_HEADER clname DATA clname CODE clname BSS clname INIT OPTION MAP=$(MAP), NODEFAULTLIBS disable 1014, statics name $@ file {$(OBJS)} library {clibs.lib}

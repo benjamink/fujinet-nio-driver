@@ -1,4 +1,5 @@
 #include "dispatch.h"
+#include "busy.h"
 #include "commands.h"
 #include "sys_hdr.h"
 #include "pushpop.h"
@@ -20,7 +21,10 @@ uint16_t our_ss, our_sp;
 #define disable() _asm { cli }
 #define enable() _asm { sti }
 
+uint8_t driver_busy;
+
 static SYSREQ __far *fpRequest = (SYSREQ __far *) 0;
+static SYSREQ __far *activeRequest; /* the one being served: a refused request replaces fpRequest */
 
 typedef uint16_t (*driverFunction_t)(SYSREQ far *req);
 
@@ -43,6 +47,14 @@ void far Interrupt(void)
 #pragma aux Interrupt __parm[]
 {
   push_regs();
+
+  // Before the stack switch: the request in progress is using our stack.
+  if (!driver_claim()) {
+    fpRequest->status = ERROR_BIT | NOT_READY | DONE_BIT;
+    pop_regs();
+    return;
+  }
+  activeRequest = fpRequest;
 
 #ifdef STACK_SWAP
   // Save ss:sp and switch to our internal stack.
@@ -67,22 +79,23 @@ void far Interrupt(void)
   }
 #endif /* STACK_SWAP */
 
-  if (fpRequest->command > MAXCOMMAND || !(currentFunction = dispatchTable[fpRequest->command]))
+  if (activeRequest->command > MAXCOMMAND ||
+      !(currentFunction = dispatchTable[activeRequest->command]))
   {
-    fpRequest->status = ERROR_BIT | UNKNOWN_CMD;
+    activeRequest->status = ERROR_BIT | UNKNOWN_CMD;
   }
   else
   {
 #ifdef DEBUG
-    consolef("Command 0x%02x", fpRequest->command);
+    consolef("Command 0x%02x", activeRequest->command);
 #endif
-    fpRequest->status = currentFunction(fpRequest);
+    activeRequest->status = currentFunction(activeRequest);
 #ifdef DEBUG
-    consolef(" result: 0x%04x\n", fpRequest->status);
+    consolef(" result: 0x%04x\n", activeRequest->status);
 #endif
   }
 
-  fpRequest->status |= DONE_BIT;
+  activeRequest->status |= DONE_BIT;
 
 #ifdef STACK_SWAP
   // Switch the stack back
@@ -94,6 +107,7 @@ void far Interrupt(void)
   }
 #endif /* STACK_SWAP */
 
+  driver_release();
   pop_regs();
   return;
 }

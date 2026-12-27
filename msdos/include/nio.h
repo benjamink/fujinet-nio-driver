@@ -51,6 +51,7 @@ enum
   NIO_ERR_TIMEOUT = 10,
   NIO_ERR_BUFFER_FULL = 11,
   NIO_ERR_UART = 12,
+  NIO_ERR_VERIFY = 13,
 };
 
 enum
@@ -114,6 +115,9 @@ extern bool nio_disk_read_sectors(uint8_t slot,
                                   void far *buffer,
                                   uint16_t buffer_length,
                                   uint16_t far *bytes_read);
+/* Reads the sectors back; true when they hold exactly what buffer does. */
+extern bool nio_disk_verify_sectors(
+    uint8_t slot, uint32_t lba, uint16_t count, const void far *buffer, uint16_t buffer_length);
 extern bool nio_disk_write_sector(uint8_t slot,
                                   uint32_t lba,
                                   const void far *buffer,

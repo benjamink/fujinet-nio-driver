@@ -220,6 +220,20 @@ uint16_t nio_handle_control_call(fuji_ioctl_nio_call far *call, uint8_t unit)
   return OP_COMPLETE;
 }
 
+/* Answers a control call that came while another request is in progress. Touches only the caller's
+   block: everything else belongs to that request. */
+void nio_refuse_control_call(fuji_ioctl_nio_call far *call, uint8_t unit)
+{
+  call->nio_status = NIO_STATUS_DEVICE_BUSY;
+  call->response_len = 0;
+  call->diag_error = NIO_ERR_NONE;
+  call->diag_status = NIO_STATUS_DEVICE_BUSY;
+  call->diag_rx_len = 0;
+  call->diag_expected_len = 0;
+  call->diag_lsr = 0;
+  fill_query((fuji_ioctl_query far *) call, unit, sizeof(*call));
+}
+
 static int cache_find(uint8_t unit, uint32_t lba)
 {
   uint8_t i;
@@ -479,12 +493,94 @@ uint16_t Ioctl_input_cmd(SYSREQ far *req)
   return handle_ioctl_buffer(req);
 }
 
+enum
+{
+  BATCH_OK,
+  BATCH_FAILED,
+  BATCH_DOWNSHIFT /* nio_batch_sectors is now smaller: split the batch and go on */
+};
+
+/* Reads one batch into buf or, with verify set, compares it with what buf holds. */
+static uint8_t
+read_batch(uint8_t unit, uint32_t sector, uint16_t count, uint8_t far *buf, uint8_t verify)
+{
+  uint8_t slot = unit_to_diskservice_slot(unit);
+  uint16_t length = (uint16_t) (count * SECTOR_SIZE);
+  uint16_t bytes_read = 0;
+  uint8_t attempt;
+
+  for (attempt = 0; attempt <= nio_io_retries; attempt++) {
+    bytes_read = 0;
+    if (verify) {
+      if (nio_disk_verify_sectors(slot, sector, count, buf, length))
+        return BATCH_OK;
+    } else if (nio_disk_read_sectors(slot, sector, count, buf, length, &bytes_read) &&
+               bytes_read >= length) {
+      return BATCH_OK;
+    }
+
+    if (nio_auto_downshift && count > 1 &&
+        (nio_last_error == NIO_ERR_SHORT_FRAME || nio_last_error == NIO_ERR_LENGTH_MISMATCH ||
+         nio_last_error == NIO_ERR_CHECKSUM)) {
+      uint8_t new_limit = (uint8_t) (count >> 1);
+      if (nio_batch_sectors > new_limit)
+        nio_batch_sectors = new_limit;
+      consolef("FN read downshift n=%i err=%i rx=%i exp=%i\n",
+               new_limit,
+               nio_last_error,
+               nio_last_rx_len,
+               nio_last_expected_len);
+      return BATCH_DOWNSHIFT;
+    }
+
+    if (nio_debug_io && attempt < nio_io_retries)
+      consolef("FN read retry u=%i lba=%li n=%i err=%i st=%i rx=%i exp=%i\n",
+               unit,
+               sector,
+               count,
+               nio_last_error,
+               nio_last_status,
+               nio_last_rx_len,
+               nio_last_expected_len);
+  }
+
+  consolef("FN %s fail u=%i lba=%li n=%i got=%i err=%i st=%i rx=%i exp=%i\n",
+           verify ? "verify" : "read",
+           unit,
+           sector,
+           count,
+           bytes_read,
+           nio_last_error,
+           nio_last_status,
+           nio_last_rx_len,
+           nio_last_expected_len);
+  return BATCH_FAILED;
+}
+
+/* Reads back what was just written. A PC that writes a full batch may still be too slow to receive
+   one, so this can need smaller batches than the write did. */
+static uint8_t verify_written(uint8_t unit, uint32_t sector, uint16_t count, uint8_t far *buf)
+{
+  while (count) {
+    uint16_t batch = count > nio_batch_sectors ? nio_batch_sectors : count;
+    uint8_t result = read_batch(unit, sector, batch, buf, 1);
+
+    if (result == BATCH_FAILED)
+      return 0;
+    if (result == BATCH_DOWNSHIFT)
+      continue;
+    count -= batch;
+    sector += batch;
+    buf += batch * SECTOR_SIZE;
+  }
+  return 1;
+}
+
 uint16_t Input_cmd(SYSREQ far *req)
 {
   uint16_t done = 0;
   uint32_t sector, sector_max;
   uint8_t far *buf = req->io.buffer_ptr;
-  uint16_t bytes_read = 0;
 
   if (req->unit >= FN_MAX_DEV) {
     consolef("Invalid Input unit: %i\n", req->unit);
@@ -511,13 +607,9 @@ uint16_t Input_cmd(SYSREQ far *req)
   while (done < req->io.count) {
     uint16_t remaining = req->io.count - done;
     uint16_t batch = remaining > nio_batch_sectors ? nio_batch_sectors : remaining;
-    uint16_t fetch;
     int cached;
     uint16_t fill;
-    uint8_t attempt;
-    uint8_t read_ok = 0;
-    uint8_t downshift = 0;
-    bytes_read = 0;
+    uint8_t result;
 
     if (sector >= sector_max) {
       consolef("FN Invalid sector read %li on %i\n", sector, req->unit);
@@ -535,70 +627,17 @@ uint16_t Input_cmd(SYSREQ far *req)
     if ((uint32_t) batch > (sector_max - sector))
       batch = (uint16_t) (sector_max - sector);
 
-    fetch = batch;
-
-    for (attempt = 0; attempt <= nio_io_retries; attempt++) {
-      bytes_read = 0;
-      if (nio_disk_read_sectors(unit_to_diskservice_slot(req->unit),
-                                sector,
-                                fetch,
-                                &buf[done * SECTOR_SIZE],
-                                (uint16_t) (fetch * SECTOR_SIZE),
-                                &bytes_read) &&
-          bytes_read >= (uint16_t) (fetch * SECTOR_SIZE)) {
-        read_ok = 1;
-        break;
-      }
-
-      if (nio_auto_downshift && fetch > 1 &&
-          (nio_last_error == NIO_ERR_SHORT_FRAME || nio_last_error == NIO_ERR_LENGTH_MISMATCH ||
-           nio_last_error == NIO_ERR_CHECKSUM)) {
-        uint8_t new_limit = (uint8_t) (fetch >> 1);
-        if (new_limit < 1)
-          new_limit = 1;
-        if (nio_batch_sectors > new_limit)
-          nio_batch_sectors = new_limit;
-        consolef("FN read downshift n=%i err=%i rx=%i exp=%i\n",
-                 new_limit,
-                 nio_last_error,
-                 nio_last_rx_len,
-                 nio_last_expected_len);
-        downshift = 1;
-        break;
-      }
-
-      if (nio_debug_io && attempt < nio_io_retries)
-        consolef("FN read retry u=%i lba=%li n=%i err=%i st=%i rx=%i exp=%i\n",
-                 req->unit,
-                 sector,
-                 fetch,
-                 nio_last_error,
-                 nio_last_status,
-                 nio_last_rx_len,
-                 nio_last_expected_len);
-    }
-
-    if (downshift)
+    result = read_batch(req->unit, sector, batch, &buf[done * SECTOR_SIZE], 0);
+    if (result == BATCH_DOWNSHIFT)
       continue;
-
-    if (!read_ok) {
-      consolef("FN read fail u=%i lba=%li n=%i got=%i err=%i st=%i rx=%i exp=%i\n",
-               req->unit,
-               sector,
-               fetch,
-               bytes_read,
-               nio_last_error,
-               nio_last_status,
-               nio_last_rx_len,
-               nio_last_expected_len);
+    if (result == BATCH_FAILED)
       break;
-    }
 
-    for (fill = 0; fill < fetch; fill++)
+    for (fill = 0; fill < batch; fill++)
       cache_store(req->unit, sector + fill, &buf[(done + fill) * SECTOR_SIZE]);
 
-    done += fetch;
-    sector += fetch;
+    done += batch;
+    sector += batch;
   }
   if (!done)
     return ERROR_BIT | GENERAL_FAIL;
@@ -623,7 +662,7 @@ uint16_t Input_flush_cmd(SYSREQ far *req)
   return ERROR_BIT | GENERAL_FAIL;
 }
 
-uint16_t Output_cmd(SYSREQ far *req)
+static uint16_t write_request(SYSREQ far *req, uint8_t verify)
 {
   uint16_t done = 0;
   uint32_t sector, sector_max;
@@ -656,6 +695,7 @@ uint16_t Output_cmd(SYSREQ far *req)
   while (done < req->io.count) {
     uint16_t remaining = req->io.count - done;
     uint16_t batch = remaining > nio_batch_sectors ? nio_batch_sectors : remaining;
+    uint8_t verified;
     bytes_written = 0;
 
     if (sector >= sector_max) {
@@ -684,14 +724,26 @@ uint16_t Output_cmd(SYSREQ far *req)
       break;
     }
 
+    verified = !verify || verify_written(req->unit, sector, batch, &buf[done * SECTOR_SIZE]);
+
     {
       uint16_t fill;
       for (fill = 0; fill < batch; fill++)
-        cache_update_or_invalidate(req->unit, sector + fill, &buf[(done + fill) * SECTOR_SIZE]);
+        cache_update_or_invalidate(
+            req->unit, sector + fill, verified ? &buf[(done + fill) * SECTOR_SIZE] : 0);
     }
+
+    if (!verified)
+      break;
 
     done += batch;
     sector += batch;
+  }
+
+  // Verify is a promise about every sector: a short count alone would pass for success.
+  if (verify && done < req->io.count) {
+    req->io.count = done;
+    return ERROR_BIT | WRITE_FAULT;
   }
   if (!done)
     return ERROR_BIT | GENERAL_FAIL;
@@ -700,11 +752,15 @@ uint16_t Output_cmd(SYSREQ far *req)
   return OP_COMPLETE;
 }
 
+uint16_t Output_cmd(SYSREQ far *req)
+{
+  return write_request(req, 0);
+}
+
+/* DOS sends this instead of Output while VERIFY is on, and for COPY /V. */
 uint16_t Output_verify_cmd(SYSREQ far *req)
 {
-  consolef("FN OUTPUT VERIFY\n");
-  req->io.count = 0;
-  return ERROR_BIT | GENERAL_FAIL;
+  return write_request(req, 1);
 }
 
 uint16_t Output_status_cmd(SYSREQ far *req)
