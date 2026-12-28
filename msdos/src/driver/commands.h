@@ -33,5 +33,6 @@ extern uint16_t Set_l_d_map_cmd(SYSREQ far *req);
 extern uint16_t Unknown_cmd(SYSREQ far *req);
 
 extern uint16_t nio_handle_control_call(fuji_ioctl_nio_call far *call, uint8_t unit);
+extern void nio_refuse_control_call(fuji_ioctl_nio_call far *call, uint8_t unit);
 
 #endif /* _COMMANDS_H */

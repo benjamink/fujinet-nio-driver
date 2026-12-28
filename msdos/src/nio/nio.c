@@ -247,16 +247,13 @@ bool nio_disk_read_sector(
   return true;
 }
 
-bool nio_disk_read_sectors(uint8_t slot,
-                           uint32_t lba,
-                           uint16_t count,
-                           void far *buffer,
-                           uint16_t buffer_length,
-                           uint16_t far *bytes_read)
+/* Leaves data_len bytes of sector data at rx_payload + NIO_READ_SECTORS_DATA. */
+#define NIO_READ_SECTORS_DATA 13
+static bool nio_disk_fetch_sectors(
+    uint8_t slot, uint32_t lba, uint16_t count, uint16_t buffer_length, uint16_t far *data_len)
 {
   uint8_t req[10];
   nio_response_t nr;
-  uint16_t data_len;
 
   nio_disk_build_read_sectors_request(slot, lba, count, buffer_length, req, sizeof(req));
 
@@ -268,16 +265,42 @@ bool nio_disk_read_sectors(uint8_t slot,
                 sizeof(rx_payload),
                 &nr))
     return false;
-  if (!nio_status_ok(nr.status) || !nio_disk_parse_read_sectors_response(
-                                       rx_payload, nr.payload_length, buffer_length, &data_len))
+  if (!nio_status_ok(nr.status) ||
+      !nio_disk_parse_read_sectors_response(rx_payload, nr.payload_length, buffer_length, data_len))
     return nio_fail(nio_status_ok(nr.status) ? NIO_ERR_PAYLOAD : NIO_ERR_STATUS,
                     nio_last_rx_len,
                     nio_last_expected_len);
+  return true;
+}
 
+bool nio_disk_read_sectors(uint8_t slot,
+                           uint32_t lba,
+                           uint16_t count,
+                           void far *buffer,
+                           uint16_t buffer_length,
+                           uint16_t far *bytes_read)
+{
+  uint16_t data_len;
+
+  if (!nio_disk_fetch_sectors(slot, lba, count, buffer_length, &data_len))
+    return false;
   if (buffer && data_len)
-    _fmemcpy(buffer, rx_payload + 13, data_len);
+    _fmemcpy(buffer, rx_payload + NIO_READ_SECTORS_DATA, data_len);
   if (bytes_read)
     *bytes_read = data_len;
+  return true;
+}
+
+bool nio_disk_verify_sectors(
+    uint8_t slot, uint32_t lba, uint16_t count, const void far *buffer, uint16_t buffer_length)
+{
+  uint16_t data_len;
+
+  if (!nio_disk_fetch_sectors(slot, lba, count, buffer_length, &data_len))
+    return false;
+  if (data_len != buffer_length ||
+      _fmemcmp(buffer, rx_payload + NIO_READ_SECTORS_DATA, data_len) != 0)
+    return nio_fail(NIO_ERR_VERIFY, nio_last_rx_len, nio_last_expected_len);
   return true;
 }
 
